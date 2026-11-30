@@ -1,0 +1,15 @@
+basePath: /api/v1
+host: localhost:8080
+info:
+  contact: {}
+  description: API untuk sistem pencarian dan pemesanan kamar kos
+  title: SewaKos API
+  version: "1.0"
+paths: {}
+securityDefinitions:
+  BearerAuth:
+    description: 'Ketik "Bearer" diikuti token JWT, contoh: "Bearer {token}"'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"
