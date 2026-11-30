@@ -14,6 +14,17 @@ import (
 func RegisterUserRoutes(router fiber.Router, userService service.UserService, ps *helper.PermissionSet) {
 	users := router.Group("/users", middleware.RequireAuth)
 
+	// @Summary		Daftar user
+	// @Tags			user
+	// @Produce		json
+	// @Security		BearerAuth
+	// @Param			page		query		int		false	"Halaman"
+	// @Param			per_page	query		int		false	"Jumlah per halaman"
+	// @Param			search		query		string	false	"Cari nama/email"
+	// @Param			role		query		string	false	"Filter role"
+	// @Success		200			{object}	model.WebResponse
+	// @Failure		403			{object}	model.WebResponse
+	// @Router			/users [get]
 	users.Get("/", middleware.RequirePermission(ps, "user:list"), func(c *fiber.Ctx) error {
 		q := model.ListQuery{
 			Page:    c.QueryInt("page", 1),
@@ -35,6 +46,16 @@ func RegisterUserRoutes(router fiber.Router, userService service.UserService, ps
 		})
 	})
 
+	// @Summary		Ubah status aktif user
+	// @Tags			user
+	// @Accept			json
+	// @Produce		json
+	// @Security		BearerAuth
+	// @Param			id		path		int		true	"User ID"
+	// @Param			request	body		object{is_active=bool}	true	"Status baru"
+	// @Success		200		{object}	model.WebResponse
+	// @Failure		403		{object}	model.WebResponse
+	// @Router			/users/{id}/status [patch]
 	users.Patch("/:id/status", middleware.RequirePermission(ps, "user:update:any"), func(c *fiber.Ctx) error {
 		id, err := strconv.Atoi(c.Params("id"))
 		if err != nil {
@@ -55,6 +76,16 @@ func RegisterUserRoutes(router fiber.Router, userService service.UserService, ps
 		return helper.Success(c, 200, "status user diperbarui", nil)
 	})
 
+	// @Summary		Ubah role user
+	// @Tags			user
+	// @Accept			json
+	// @Produce		json
+	// @Security		BearerAuth
+	// @Param			id		path		int		true	"User ID"
+	// @Param			request	body		object{role=string}	true	"Role baru"
+	// @Success		200		{object}	model.WebResponse
+	// @Failure		403		{object}	model.WebResponse
+	// @Router			/users/{id}/role [put]
 	users.Put("/:id/role", middleware.RequirePermission(ps, "role:assign"), func(c *fiber.Ctx) error {
 		id, err := strconv.Atoi(c.Params("id"))
 		if err != nil {
