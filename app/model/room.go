@@ -44,3 +44,14 @@ type RoomPatchRequest struct {
 	IsActive      *bool     `json:"is_active"`
 	Version       int       `json:"version" validate:"required,gte=1"`
 }
+
+type RoomListQuery struct {
+	Search     string
+	GenderType string
+	Facility   string
+	MinPrice   int64
+	MaxPrice   int64
+	Sort       string
+	Limit      int
+	Cursor     string
+}
