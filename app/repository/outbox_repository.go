@@ -6,6 +6,7 @@ import (
 )
 
 type OutboxRepository interface {
+	WithTx(tx DBTX) OutboxRepository
 	Insert(ctx context.Context, outbox *model.Outbox) (*model.Outbox, error)
 	FetchUnrelayed(ctx context.Context, limit int) ([]model.Outbox, error)
 	MarkRelayed(ctx context.Context, id int) error
@@ -17,6 +18,11 @@ type outboxRepository struct {
 
 func NewOutboxRepository(db DBTX) OutboxRepository {
 	return &outboxRepository{db: db}
+}
+
+// WithTx membuat repository baru yang menggunakan transaksi.
+func (r *outboxRepository) WithTx(tx DBTX) OutboxRepository {
+	return &outboxRepository{db: tx}
 }
 
 func (r *outboxRepository) Insert(ctx context.Context, outbox *model.Outbox) (*model.Outbox, error) {
