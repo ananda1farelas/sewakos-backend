@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/ananda1farelas/sewakos-backend/app/model"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,10 @@ type RentalRepository interface {
 	FindByTenant(ctx context.Context, tenantID int) ([]model.Rental, error)
 	FindByOwner(ctx context.Context, ownerID int) ([]model.Rental, error)
 	UpdateStatus(ctx context.Context, id int, status string) error
+	HasOverlap(ctx context.Context, roomID int, startDate, endDate time.Time) (bool, error)
+	CountActiveByTenant(ctx context.Context, tenantID int) (int, error)
+	ListPendingOverlapping(ctx context.Context, roomID int, startDate, endDate time.Time) ([]model.Rental, error)
+	HasCompletedRental(ctx context.Context, tenantID, roomID int) (bool, error)
 }
 
 type rentalRepository struct {
@@ -195,4 +200,98 @@ func (r *rentalRepository) UpdateStatus(
 	}
 
 	return nil
+}
+
+// HasOverlap memeriksa apakah kamar memiliki penyewaan approved
+// yang periodenya bertumpang tindih.
+func (r *rentalRepository) HasOverlap(
+	ctx context.Context,
+	roomID int,
+	startDate, endDate time.Time,
+) (bool, error) {
+	query := `
+		SELECT EXISTS (
+			SELECT 1
+			FROM rentals
+			WHERE room_id = $1
+				AND status = 'approved'
+				AND start_date < $3
+				AND end_date > $2
+		)`
+
+	var exists bool
+	err := r.db.QueryRow(
+		ctx,
+		query,
+		roomID,
+		startDate,
+		endDate,
+	).Scan(&exists)
+
+	if err != nil {
+		return false, err
+	}
+
+	return exists, nil
+}
+
+// CountActiveByTenant menghitung penyewaan aktif milik tenant.
+func (r *rentalRepository) CountActiveByTenant(
+	ctx context.Context,
+	tenantID int,
+) (int, error) {
+	query := `
+		SELECT COUNT(*)
+		FROM rentals
+		WHERE tenant_id = $1
+			AND status IN ('pending', 'approved')`
+
+	var count int
+	err := r.db.QueryRow(ctx, query, tenantID).Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
+// ListPendingOverlapping mengambil rental pending yang periodenya bertumpang tindih.
+func (r *rentalRepository) ListPendingOverlapping(
+	ctx context.Context,
+	roomID int,
+	startDate, endDate time.Time,
+) ([]model.Rental, error) {
+	query := `SELECT ` + rentalColumns + `
+		FROM rentals
+		WHERE room_id = $1
+			AND status = 'pending'
+			AND start_date < $3
+			AND end_date > $2
+		ORDER BY id ASC`
+
+	return r.findMany(ctx, query, roomID, startDate, endDate)
+}
+
+// HasCompletedRental memeriksa apakah tenant pernah menyelesaikan
+// penyewaan pada kamar tertentu.
+func (r *rentalRepository) HasCompletedRental(
+	ctx context.Context,
+	tenantID, roomID int,
+) (bool, error) {
+	query := `
+		SELECT EXISTS (
+			SELECT 1
+			FROM rentals
+			WHERE tenant_id = $1
+				AND room_id = $2
+				AND status = 'ended'
+		)`
+
+	var exists bool
+	err := r.db.QueryRow(ctx, query, tenantID, roomID).Scan(&exists)
+	if err != nil {
+		return false, err
+	}
+
+	return exists, nil
 }
