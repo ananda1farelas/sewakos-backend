@@ -21,6 +21,7 @@ type RentalRepository interface {
 	CountActiveByTenant(ctx context.Context, tenantID int) (int, error)
 	ListPendingOverlapping(ctx context.Context, roomID int, startDate, endDate time.Time) ([]model.Rental, error)
 	HasCompletedRental(ctx context.Context, tenantID, roomID int) (bool, error)
+	LockTenant(ctx context.Context, tenantID int) error
 }
 
 type rentalRepository struct {
@@ -35,6 +36,30 @@ func NewRentalRepository(db DBTX) RentalRepository {
 // WithTx membuat repository baru yang menggunakan transaksi.
 func (r *rentalRepository) WithTx(tx DBTX) RentalRepository {
 	return &rentalRepository{db: tx}
+}
+
+// LockTenant mengunci data tenant selama transaksi berlangsung.
+func (r *rentalRepository) LockTenant(
+	ctx context.Context,
+	tenantID int,
+) error {
+	var id int
+
+	query := `
+        SELECT id
+        FROM users
+        WHERE id = $1
+        FOR UPDATE`
+
+	err := r.db.QueryRow(ctx, query, tenantID).Scan(&id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+
+	return nil
 }
 
 // rentalColumns berisi daftar kolom yang diambil dari tabel rentals.
