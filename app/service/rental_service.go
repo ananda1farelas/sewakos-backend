@@ -161,7 +161,7 @@ func (s *RentalService) Submit(
 	return createdRental, nil
 }
 
-// Cancel membatalkan penyewaan milik tenant.
+// Cancel membatalkan penyewaan milik tenant sebelum tanggal mulai.
 func (s *RentalService) Cancel(
 	ctx context.Context,
 	tenantID int,
@@ -183,6 +183,16 @@ func (s *RentalService) Cancel(
 
 		if !CanTransition(rental.Status, "cancelled") {
 			return helper.ErrConflict("status penyewaan tidak dapat dibatalkan")
+		}
+
+		now := time.Now()
+		startDate := rental.StartDate.In(now.Location())
+
+		todayDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		rentalStartDate := time.Date(startDate.Year(), startDate.Month(), startDate.Day(), 0, 0, 0, 0, startDate.Location())
+
+		if !todayDate.Before(rentalStartDate) {
+			return helper.ErrConflict("penyewaan tidak dapat dibatalkan setelah tanggal mulai")
 		}
 
 		if err := txRentalRepo.UpdateStatus(ctx, rentalID, "cancelled"); err != nil {
