@@ -47,10 +47,10 @@ func (r *rentalRepository) LockTenant(
 	var id int
 
 	query := `
-        SELECT id
-        FROM users
-        WHERE id = $1
-        FOR UPDATE`
+		SELECT id
+		FROM users
+		WHERE id = $1
+		FOR UPDATE`
 
 	err := r.db.QueryRow(ctx, query, tenantID).Scan(&id)
 	if err != nil {
@@ -144,8 +144,7 @@ func (r *rentalRepository) FindByID(
 	return scanRental(r.db.QueryRow(ctx, query, id))
 }
 
-// LockByID mencari dan mengunci penyewaan berdasarkan ID.
-// Kunci berlaku sampai transaksi selesai.
+// LockByID mengambil data penyewaan dan menguncinya selama transaksi.
 func (r *rentalRepository) LockByID(
 	ctx context.Context,
 	id int,
