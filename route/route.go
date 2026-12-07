@@ -14,10 +14,14 @@ func RegisterHealth(app *fiber.App) {
 		if err := database.DB.Ping(ctx); err != nil {
 			return helper.Fail(c, 503, "database tidak sehat", fiber.Map{"postgres": "down"})
 		}
-
-		return helper.Success(c, 200, "server berjalan", fiber.Map{
-			"postgres": "up",
-		})
+		status := fiber.Map{"postgres": "up"}
+		if database.MongoClient != nil {
+			if err := database.MongoClient.Ping(ctx, nil); err != nil {
+				return helper.Fail(c, 503, "database tidak sehat", fiber.Map{"postgres": "up", "mongo": "down"})
+			}
+			status["mongo"] = "up"
+		}
+		return helper.Success(c, 200, "server berjalan", status)
 	})
 }
 

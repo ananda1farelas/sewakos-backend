@@ -1,13 +1,9 @@
 package service
 
 import (
-	"context"
-	"encoding/json"
 	"time"
 
-	"github.com/ananda1farelas/sewakos-backend/app/model"
 	"github.com/ananda1farelas/sewakos-backend/app/repository"
-	"github.com/ananda1farelas/sewakos-backend/helper"
 )
 
 // RentalService menangani proses bisnis penyewaan kamar.
