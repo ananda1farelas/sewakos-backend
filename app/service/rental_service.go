@@ -217,3 +217,54 @@ func (s *RentalService) Cancel(
 		return err
 	})
 }
+
+// Mine mengambil daftar penyewaan milik tenant.
+func (s *RentalService) Mine(
+	ctx context.Context,
+	tenantID int,
+) ([]model.Rental, error) {
+	return s.rentalRepo.FindByTenant(ctx, tenantID)
+}
+
+// Incoming mengambil daftar penyewaan untuk kamar milik owner.
+func (s *RentalService) Incoming(
+	ctx context.Context,
+	ownerID int,
+) ([]model.Rental, error) {
+	return s.rentalRepo.FindByOwner(ctx, ownerID)
+}
+
+// Get mengambil detail penyewaan dengan pemeriksaan hak akses.
+func (s *RentalService) Get(
+	ctx context.Context,
+	userID int,
+	role string,
+	rentalID int,
+) (*model.Rental, error) {
+	rental, err := s.rentalRepo.FindByID(ctx, rentalID)
+	if err != nil {
+		return nil, err
+	}
+
+	switch role {
+	case "tenant":
+		if rental.TenantID != userID {
+			return nil, helper.ErrForbidden("penyewaan bukan milik Anda")
+		}
+
+	case "owner":
+		room, err := s.roomRepo.FindByID(ctx, rental.RoomID)
+		if err != nil {
+			return nil, err
+		}
+
+		if room.OwnerID != userID {
+			return nil, helper.ErrForbidden("kamar bukan milik Anda")
+		}
+
+	default:
+		return nil, helper.ErrForbidden("role tidak memiliki akses")
+	}
+
+	return rental, nil
+}
