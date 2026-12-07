@@ -14,6 +14,7 @@ type RentalRepository interface {
 	WithTx(tx DBTX) RentalRepository
 	Create(ctx context.Context, rental *model.Rental) (*model.Rental, error)
 	FindByID(ctx context.Context, id int) (*model.Rental, error)
+	LockByID(ctx context.Context, id int) (*model.Rental, error)
 	FindByTenant(ctx context.Context, tenantID int) ([]model.Rental, error)
 	FindByOwner(ctx context.Context, ownerID int) ([]model.Rental, error)
 	UpdateStatus(ctx context.Context, id int, status string) error
@@ -46,10 +47,10 @@ func (r *rentalRepository) LockTenant(
 	var id int
 
 	query := `
-        SELECT id
-        FROM users
-        WHERE id = $1
-        FOR UPDATE`
+		SELECT id
+		FROM users
+		WHERE id = $1
+		FOR UPDATE`
 
 	err := r.db.QueryRow(ctx, query, tenantID).Scan(&id)
 	if err != nil {
@@ -139,6 +140,19 @@ func (r *rentalRepository) FindByID(
 	query := `SELECT ` + rentalColumns + `
 		FROM rentals
 		WHERE id = $1`
+
+	return scanRental(r.db.QueryRow(ctx, query, id))
+}
+
+// LockByID mengambil data penyewaan dan menguncinya selama transaksi.
+func (r *rentalRepository) LockByID(
+	ctx context.Context,
+	id int,
+) (*model.Rental, error) {
+	query := `SELECT ` + rentalColumns + `
+		FROM rentals
+		WHERE id = $1
+		FOR UPDATE`
 
 	return scanRental(r.db.QueryRow(ctx, query, id))
 }

@@ -50,12 +50,10 @@ func (s *RentalService) Submit(
 	var createdRental *model.Rental
 
 	err := s.roomRepo.WithTx(ctx, func(tx repository.DBTX) error {
-		// Gunakan repository yang terhubung ke transaksi yang sama.
 		txRentalRepo := s.rentalRepo.WithTx(tx)
 		txLogRepo := s.rentalLogRepo.WithTx(tx)
 		txOutboxRepo := s.outboxRepo.WithTx(tx)
 
-		// Kunci kamar agar tidak diproses bersamaan oleh transaksi lain.
 		room, err := s.roomRepo.LockByID(ctx, tx, req.RoomID)
 		if err != nil {
 			return err
@@ -67,7 +65,6 @@ func (s *RentalService) Submit(
 			})
 		}
 
-		// Validasi tanggal mulai dan durasi penyewaan.
 		today := time.Now()
 		if appErr := ValidatePeriod(
 			req.StartDate,
@@ -77,12 +74,10 @@ func (s *RentalService) Submit(
 			return appErr
 		}
 
-		// Kunci tenant agar pengajuan bersamaan diproses bergantian.
 		if err := txRentalRepo.LockTenant(ctx, tenantID); err != nil {
 			return err
 		}
 
-		// Periksa batas maksimal penyewaan aktif tenant.
 		activeCount, err := txRentalRepo.CountActiveByTenant(ctx, tenantID)
 		if err != nil {
 			return err
@@ -94,10 +89,8 @@ func (s *RentalService) Submit(
 			})
 		}
 
-		// Hitung tanggal berakhir.
 		endDate := CalcEndDate(req.StartDate, req.DurationMonths)
 
-		// Periksa bentrokan dengan penyewaan yang sudah disetujui.
 		hasOverlap, err := txRentalRepo.HasOverlap(
 			ctx,
 			req.RoomID,
@@ -114,13 +107,11 @@ func (s *RentalService) Submit(
 			})
 		}
 
-		// Hitung total harga berdasarkan harga kamar saat pengajuan.
 		totalPrice := CalcTotalPrice(
 			room.PricePerMonth,
 			req.DurationMonths,
 		)
 
-		// Buat data penyewaan dengan status pending.
 		rental := &model.Rental{
 			TenantID:       tenantID,
 			RoomID:         room.ID,
@@ -137,18 +128,15 @@ func (s *RentalService) Submit(
 			return err
 		}
 
-		// Catat riwayat pengajuan.
-		err = txLogRepo.Insert(ctx, &model.RentalLog{
+		if err := txLogRepo.Insert(ctx, &model.RentalLog{
 			RentalID: createdRental.ID,
 			ActorID:  tenantID,
 			ToStatus: "pending",
 			Note:     "Pengajuan penyewaan dibuat",
-		})
-		if err != nil {
+		}); err != nil {
 			return err
 		}
 
-		// Siapkan payload notifikasi untuk outbox.
 		payload, err := json.Marshal(map[string]any{
 			"user_id": tenantID,
 			"channel": "email",
@@ -159,16 +147,11 @@ func (s *RentalService) Submit(
 			return err
 		}
 
-		// Simpan event outbox dalam transaksi yang sama.
 		_, err = txOutboxRepo.Insert(ctx, &model.Outbox{
 			EventType: "rental.submitted",
 			Payload:   payload,
 		})
-		if err != nil {
-			return err
-		}
-
-		return nil
+		return err
 	})
 
 	if err != nil {
@@ -176,4 +159,61 @@ func (s *RentalService) Submit(
 	}
 
 	return createdRental, nil
+}
+
+// Cancel membatalkan penyewaan milik tenant.
+func (s *RentalService) Cancel(
+	ctx context.Context,
+	tenantID int,
+	rentalID int,
+) error {
+	return s.roomRepo.WithTx(ctx, func(tx repository.DBTX) error {
+		txRentalRepo := s.rentalRepo.WithTx(tx)
+		txLogRepo := s.rentalLogRepo.WithTx(tx)
+		txOutboxRepo := s.outboxRepo.WithTx(tx)
+
+		rental, err := txRentalRepo.LockByID(ctx, rentalID)
+		if err != nil {
+			return err
+		}
+
+		if rental.TenantID != tenantID {
+			return helper.ErrForbidden("penyewaan bukan milik Anda")
+		}
+
+		if !CanTransition(rental.Status, "cancelled") {
+			return helper.ErrConflict("status penyewaan tidak dapat dibatalkan")
+		}
+
+		if err := txRentalRepo.UpdateStatus(ctx, rentalID, "cancelled"); err != nil {
+			return err
+		}
+
+		fromStatus := rental.Status
+		if err := txLogRepo.Insert(ctx, &model.RentalLog{
+			RentalID:   rentalID,
+			ActorID:    tenantID,
+			FromStatus: &fromStatus,
+			ToStatus:   "cancelled",
+			Note:       "Penyewaan dibatalkan oleh penyewa",
+		}); err != nil {
+			return err
+		}
+
+		payload, err := json.Marshal(map[string]any{
+			"user_id": rental.TenantID,
+			"channel": "email",
+			"subject": "Penyewaan dibatalkan",
+			"body":    "Penyewaan kamar telah dibatalkan.",
+		})
+		if err != nil {
+			return err
+		}
+
+		_, err = txOutboxRepo.Insert(ctx, &model.Outbox{
+			EventType: "rental.cancelled",
+			Payload:   payload,
+		})
+		return err
+	})
 }
