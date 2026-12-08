@@ -132,15 +132,17 @@ func (f *fakeRentalRepository) LockByID(
 func (f *fakeRentalRepository) FindByTenant(
 	context.Context,
 	int,
-) ([]model.Rental, error) {
-	return nil, nil
+	model.RentalListQuery,
+) ([]model.Rental, int, error) {
+	return nil, 0, nil
 }
 
 func (f *fakeRentalRepository) FindByOwner(
 	context.Context,
 	int,
-) ([]model.Rental, error) {
-	return nil, nil
+	model.RentalListQuery,
+) ([]model.Rental, int, error) {
+	return nil, 0, nil
 }
 
 func (f *fakeRentalRepository) UpdateStatus(
