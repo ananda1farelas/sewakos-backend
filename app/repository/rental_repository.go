@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ananda1farelas/sewakos-backend/app/model"
@@ -15,8 +16,8 @@ type RentalRepository interface {
 	Create(ctx context.Context, rental *model.Rental) (*model.Rental, error)
 	FindByID(ctx context.Context, id int) (*model.Rental, error)
 	LockByID(ctx context.Context, id int) (*model.Rental, error)
-	FindByTenant(ctx context.Context, tenantID int) ([]model.Rental, error)
-	FindByOwner(ctx context.Context, ownerID int) ([]model.Rental, error)
+	FindByTenant(ctx context.Context, tenantID int, query model.RentalListQuery) ([]model.Rental, int, error)
+	FindByOwner(ctx context.Context, ownerID int, query model.RentalListQuery) ([]model.Rental, int, error)
 	UpdateStatus(ctx context.Context, id int, status string) error
 	HasOverlap(ctx context.Context, roomID int, startDate, endDate time.Time) (bool, error)
 	CountActiveByTenant(ctx context.Context, tenantID int) (int, error)
@@ -40,10 +41,7 @@ func (r *rentalRepository) WithTx(tx DBTX) RentalRepository {
 }
 
 // LockTenant mengunci data tenant selama transaksi berlangsung.
-func (r *rentalRepository) LockTenant(
-	ctx context.Context,
-	tenantID int,
-) error {
+func (r *rentalRepository) LockTenant(ctx context.Context, tenantID int) error {
 	var id int
 
 	query := `
@@ -97,10 +95,7 @@ func scanRental(row pgx.Row) (*model.Rental, error) {
 }
 
 // Create menyimpan pengajuan penyewaan baru.
-func (r *rentalRepository) Create(
-	ctx context.Context,
-	rental *model.Rental,
-) (*model.Rental, error) {
+func (r *rentalRepository) Create(ctx context.Context, rental *model.Rental) (*model.Rental, error) {
 	query := `
 		INSERT INTO rentals (
 			tenant_id, room_id, start_date, duration_months,
@@ -110,8 +105,7 @@ func (r *rentalRepository) Create(
 		RETURNING id, created_at`
 
 	err := r.db.QueryRow(
-		ctx,
-		query,
+		ctx, query,
 		rental.TenantID,
 		rental.RoomID,
 		rental.StartDate,
@@ -133,10 +127,7 @@ func (r *rentalRepository) Create(
 }
 
 // FindByID mencari penyewaan berdasarkan ID.
-func (r *rentalRepository) FindByID(
-	ctx context.Context,
-	id int,
-) (*model.Rental, error) {
+func (r *rentalRepository) FindByID(ctx context.Context, id int) (*model.Rental, error) {
 	query := `SELECT ` + rentalColumns + `
 		FROM rentals
 		WHERE id = $1`
@@ -145,10 +136,7 @@ func (r *rentalRepository) FindByID(
 }
 
 // LockByID mengambil data penyewaan dan menguncinya selama transaksi.
-func (r *rentalRepository) LockByID(
-	ctx context.Context,
-	id int,
-) (*model.Rental, error) {
+func (r *rentalRepository) LockByID(ctx context.Context, id int) (*model.Rental, error) {
 	query := `SELECT ` + rentalColumns + `
 		FROM rentals
 		WHERE id = $1
@@ -157,73 +145,137 @@ func (r *rentalRepository) LockByID(
 	return scanRental(r.db.QueryRow(ctx, query, id))
 }
 
-// FindByTenant mengambil seluruh penyewaan milik tenant.
+// rentalSortClause memastikan sorting hanya menggunakan kolom yang diizinkan.
+func rentalSortClause(sort, alias string) string {
+	prefix := ""
+	if alias != "" {
+		prefix = alias + "."
+	}
+
+	switch sort {
+	case "created_at_asc":
+		return prefix + "created_at ASC, " + prefix + "id ASC"
+	case "total_price_asc":
+		return prefix + "total_price ASC, " + prefix + "id ASC"
+	case "total_price_desc":
+		return prefix + "total_price DESC, " + prefix + "id DESC"
+	default:
+		return prefix + "created_at DESC, " + prefix + "id DESC"
+	}
+}
+
+// FindByTenant mengambil penyewaan milik tenant dengan filter dan pagination.
 func (r *rentalRepository) FindByTenant(
 	ctx context.Context,
 	tenantID int,
-) ([]model.Rental, error) {
-	query := `SELECT ` + rentalColumns + `
-		FROM rentals
-		WHERE tenant_id = $1
-		ORDER BY created_at DESC`
+	query model.RentalListQuery,
+) ([]model.Rental, int, error) {
+	query.Normalize()
 
-	return r.findMany(ctx, query, tenantID)
+	where := "tenant_id = $1"
+	args := []any{tenantID}
+
+	if query.Status != "" {
+		args = append(args, query.Status)
+		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+
+	return r.findRentalPage(ctx, "rentals", where, args, query)
 }
 
-// FindByOwner mengambil seluruh penyewaan kamar milik owner.
+// FindByOwner mengambil penyewaan kamar milik owner dengan filter dan pagination.
 func (r *rentalRepository) FindByOwner(
 	ctx context.Context,
 	ownerID int,
-) ([]model.Rental, error) {
-	query := `
-		SELECT
+	query model.RentalListQuery,
+) ([]model.Rental, int, error) {
+	query.Normalize()
+
+	where := "room.owner_id = $1"
+	args := []any{ownerID}
+
+	if query.Status != "" {
+		args = append(args, query.Status)
+		where += fmt.Sprintf(" AND r.status = $%d", len(args))
+	}
+
+	return r.findRentalPage(
+		ctx,
+		"rentals AS r INNER JOIN kos_rooms AS room ON room.id = r.room_id",
+		where,
+		args,
+		query,
+	)
+}
+
+// findRentalPage mengambil data rental dan total data yang sesuai filter.
+func (r *rentalRepository) findRentalPage(
+	ctx context.Context,
+	from string,
+	where string,
+	args []any,
+	query model.RentalListQuery,
+) ([]model.Rental, int, error) {
+	countQuery := fmt.Sprintf(
+		"SELECT COUNT(*) FROM %s WHERE %s",
+		from,
+		where,
+	)
+
+	var total int
+	if err := r.db.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	columns := rentalColumns
+	sortAlias := ""
+
+	if from != "rentals" {
+		columns = `
 			r.id, r.tenant_id, r.room_id, r.start_date,
 			r.duration_months, r.end_date, r.total_price,
 			r.status, COALESCE(r.note, ''), r.created_at
-		FROM rentals AS r
-		INNER JOIN kos_rooms AS room ON room.id = r.room_id
-		WHERE room.owner_id = $1
-		ORDER BY r.created_at DESC`
+		`
+		sortAlias = "r"
+	}
 
-	return r.findMany(ctx, query, ownerID)
-}
+	dataArgs := append([]any{}, args...)
+	dataArgs = append(dataArgs, query.Limit, query.Offset())
 
-// findMany mengambil banyak data penyewaan.
-func (r *rentalRepository) findMany(
-	ctx context.Context,
-	query string,
-	args ...any,
-) ([]model.Rental, error) {
-	rows, err := r.db.Query(ctx, query, args...)
+	dataQuery := fmt.Sprintf(
+		"SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
+		columns,
+		from,
+		where,
+		rentalSortClause(query.Sort, sortAlias),
+		len(dataArgs)-1,
+		len(dataArgs),
+	)
+
+	rows, err := r.db.Query(ctx, dataQuery, dataArgs...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
 	rentals := make([]model.Rental, 0)
-
 	for rows.Next() {
 		rental, err := scanRental(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-
 		rentals = append(rentals, *rental)
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
-	return rentals, nil
+	return rentals, total, nil
 }
 
 // UpdateStatus mengubah status penyewaan.
-func (r *rentalRepository) UpdateStatus(
-	ctx context.Context,
-	id int,
-	status string,
-) error {
+func (r *rentalRepository) UpdateStatus(ctx context.Context, id int, status string) error {
 	query := `
 		UPDATE rentals
 		SET status = $1
@@ -233,7 +285,6 @@ func (r *rentalRepository) UpdateStatus(
 	if err != nil {
 		return err
 	}
-
 	if cmd.RowsAffected() == 0 {
 		return ErrNotFound
 	}
@@ -241,8 +292,7 @@ func (r *rentalRepository) UpdateStatus(
 	return nil
 }
 
-// HasOverlap memeriksa apakah kamar memiliki penyewaan approved
-// yang periodenya bertumpang tindih.
+// HasOverlap memeriksa apakah kamar memiliki penyewaan approved yang bertumpang tindih.
 func (r *rentalRepository) HasOverlap(
 	ctx context.Context,
 	roomID int,
@@ -259,14 +309,7 @@ func (r *rentalRepository) HasOverlap(
 		)`
 
 	var exists bool
-	err := r.db.QueryRow(
-		ctx,
-		query,
-		roomID,
-		startDate,
-		endDate,
-	).Scan(&exists)
-
+	err := r.db.QueryRow(ctx, query, roomID, startDate, endDate).Scan(&exists)
 	if err != nil {
 		return false, err
 	}
@@ -275,10 +318,7 @@ func (r *rentalRepository) HasOverlap(
 }
 
 // CountActiveByTenant menghitung penyewaan aktif milik tenant.
-func (r *rentalRepository) CountActiveByTenant(
-	ctx context.Context,
-	tenantID int,
-) (int, error) {
+func (r *rentalRepository) CountActiveByTenant(ctx context.Context, tenantID int) (int, error) {
 	query := `
 		SELECT COUNT(*)
 		FROM rentals
@@ -311,12 +351,8 @@ func (r *rentalRepository) ListPendingOverlapping(
 	return r.findMany(ctx, query, roomID, startDate, endDate)
 }
 
-// HasCompletedRental memeriksa apakah tenant pernah menyelesaikan
-// penyewaan pada kamar tertentu.
-func (r *rentalRepository) HasCompletedRental(
-	ctx context.Context,
-	tenantID, roomID int,
-) (bool, error) {
+// HasCompletedRental memeriksa apakah tenant pernah menyelesaikan penyewaan pada kamar tertentu.
+func (r *rentalRepository) HasCompletedRental(ctx context.Context, tenantID, roomID int) (bool, error) {
 	query := `
 		SELECT EXISTS (
 			SELECT 1
@@ -333,4 +369,32 @@ func (r *rentalRepository) HasCompletedRental(
 	}
 
 	return exists, nil
+}
+
+// findMany mengambil banyak data penyewaan.
+func (r *rentalRepository) findMany(
+	ctx context.Context,
+	query string,
+	args ...any,
+) ([]model.Rental, error) {
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	rentals := make([]model.Rental, 0)
+	for rows.Next() {
+		rental, err := scanRental(rows)
+		if err != nil {
+			return nil, err
+		}
+		rentals = append(rentals, *rental)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return rentals, nil
 }

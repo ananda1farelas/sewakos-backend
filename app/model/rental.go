@@ -15,3 +15,32 @@ type Rental struct {
 	Note           string    `json:"note,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 }
+
+// RentalListQuery menyimpan parameter daftar penyewaan.
+type RentalListQuery struct {
+	Status string
+	Sort   string
+	Page   int
+	Limit  int
+}
+
+// Normalize mengatur nilai default dan batas paginasi.
+func (q *RentalListQuery) Normalize() {
+	if q.Page < 1 {
+		q.Page = 1
+	}
+	if q.Limit < 1 {
+		q.Limit = 20
+	}
+	if q.Limit > 100 {
+		q.Limit = 100
+	}
+	if q.Sort == "" {
+		q.Sort = "created_at_desc"
+	}
+}
+
+// Offset menghitung posisi awal data.
+func (q RentalListQuery) Offset() int {
+	return (q.Page - 1) * q.Limit
+}
