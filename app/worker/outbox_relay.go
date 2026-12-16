@@ -53,6 +53,7 @@ func (r *OutboxRelay) Relay(ctx context.Context) error {
 			ctx,
 			task,
 			asynq.Queue("notifications"),
+			asynq.MaxRetry(5),
 		)
 		if err != nil {
 			r.logger.Printf(
